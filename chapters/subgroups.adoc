@@ -1,4 +1,4 @@
-// Copyright 2019-2022 The Khronos Group, Inc.
+// Copyright 2019-2026 The Khronos Group, Inc.
 // SPDX-License-Identifier: CC-BY-4.0
 
 // Required for both single-page and combined guide xrefs to work
@@ -8,6 +8,9 @@ ifndef::images[:images: images/]
 [[subgroups]]
 = Subgroups
 
+[[subgroups-what-is-a-subgroup]]
+== What is a subgroup
+
 The Vulkan Spec defines subgroups as:
 
 [NOTE]
@@ -15,71 +18,244 @@ The Vulkan Spec defines subgroups as:
 A set of shader invocations that can synchronize and share data with each other efficiently. In compute shaders, the local workgroup is a superset of the subgroup.
 ====
 
-For many implementations, a subgroup is the group of invocations that run the same instruction at once. Subgroups allow for a shader writer to work at a finer granularity than a single workgroup.
+On most hardware, a subgroup is the group of invocations that run the same instruction at the same time on one SIMD unit.
 
-== Resources
+The following shows a basic example of how a workgroup splits into subgroups and how `SubgroupId`/`SubgroupLocalInvocationId` can be used to find where an invocation is.
 
-For more detailed information about subgroups there is a great link:https://www.khronos.org/blog/vulkan-subgroup-tutorial[Khronos blog post] as well as a presentation from Vulkan Developer Day 2018 (link:https://www.khronos.org/assets/uploads/developers/library/2018-vulkan-devday/06-subgroups.pdf[slides] and link:https://www.youtube.com/watch?v=8MyqQLu_tW0[video]). GLSL support can be found in the link:https://github.com/KhronosGroup/GLSL/blob/master/extensions/khr/GL_KHR_shader_subgroup.txt[GL_KHR_shader_subgroup] extension.
+image::{images}subgroups_layout.svg[subgroups_layout.svg]
 
+Because the invocations in a subgroup are already running together, they can exchange values directly (often through registers) instead of going through shared memory and a barrier.
 
-== Subgroup size
+Subgroups are not only a compute concept. For example, during a draw the vertex/fragment invocations are also grouped into subgroups, but the application has no control over how they are grouped.
 
-It is important to also realize the size of a subgroup can be dynamic for an implementation. Some implementations may dispatch shaders with a varying subgroup size for different subgroups. As a result, they could implicitly split a large subgroup into smaller subgroups or represent a small subgroup as a larger subgroup, some of whose invocations were inactive on launch.
+Other APIs use different names for the same ideas:
 
-[[VK_EXT_subgroup_size_control]]
-=== VK_EXT_subgroup_size_control
+[options="header"]
+|===
+| Vulkan / SPIR-V | CUDA | OpenCL | Metal | D3D / HLSL
+| subgroup | warp | sub-group | SIMD-group | wave
+| invocation | thread | work-item | thread | lane / thread
+| workgroup | thread block | work-group | threadgroup | thread group
+|===
 
 [NOTE]
 ====
-Promoted to core in Vulkan 1.3
+`gl_SubgroupInvocationID` turns into `SubgroupLocalInvocationId` in SPIR-V. The missing `Local` in the GLSL name can be confusing.
 ====
 
-This extension was created due to some implementations having more than one subgroup size and Vulkan originally only exposing a single subgroup size.
+[[subgroups-active]]
+=== Active/Inactive invocations
 
-For example, if an implementation has both support for subgroups of size `4` and `16` before they would have had to expose only one size, but now can expose both. This allows applications to potentially control the hardware at a finer granularity for implementations that expose multiple subgroup sizes. If a device does not support this extension, it most likely means there is only one supported subgroup size to expose.
+An invocation is *active* when it is running the current instruction, and *inactive* when it is not. An invocation can be inactive because:
 
+* It was never launched (the workgroup does not fill the whole subgroup)
+* It took a different path in the shader (`if`/`else` branches)
+
+Subgroup operations only use the active invocations.
+
+[source,glsl]
+----
+// subgroup size == 32
+uint count = subgroupAdd(1); // count is 32
+if (gl_SubgroupInvocationID < 4) {
+    count = subgroupAdd(1); // count is 4
+}
+----
+
+Two extensions make which invocations are active (and so participate in an operation) less surprising. See the link:https://www.khronos.org/blog/khronos-releases-maximal-reconvergence-and-quad-control-extensions-for-vulkan-and-spir-v[Khronos blog post] for details.
+
+* link:https://docs.vulkan.org/spec/latest/appendices/extensions.html#VK_KHR_shader_maximal_reconvergence[VK_KHR_shader_maximal_reconvergence] (`MaximallyReconvergesKHR`) guarantees invocations that diverged reconverge at the end of the branch, giving more intuitive results. **Enable it whenever it is available.**
+* link:https://docs.vulkan.org/spec/latest/appendices/extensions.html#VK_KHR_shader_quad_control[VK_KHR_shader_quad_control] (`QuadControlKHR`) lets helper invocations participate in subgroup operations, making them more predictable in fragment shaders.
+
+[[subgroups-operations]]
+== What you can do with subgroups
+
+There are various link:https://docs.vulkan.org/spec/latest/chapters/shaders.html#shaders-group-operations[group operations] that can be performed within a subgroup. These include operations such as:
+
+* Doing reductions (combine a value from every active invocation)
+
+image::{images}subgroups_add.svg[subgroups_add.svg]
+
+* Electing a single invocation with link:https://registry.khronos.org/SPIR-V/specs/unified1/SPIRV.html#OpGroupNonUniformElect[`subgroupElect()`] (lets the subgroup do work as a single unit, such as one atomic or one memory access for the whole subgroup)
+
+image::{images}subgroups_elect.svg[subgroups_elect.svg]
+
+* Sharing data (invocations read/write data to each other)
+
+image::{images}subgroups_broadcast.svg[subgroups_broadcast.svg]
+
+[[subgroups-more-resources]]
+=== More resources
+
+Some great resources with more details on **how** to use all the various subgroup operations:
+
+* The link:https://www.khronos.org/blog/vulkan-subgroup-tutorial[Khronos subgroup tutorial blog post]
+* The Vulkan Developer Day 2018 subgroup presentation (link:https://www.khronos.org/assets/uploads/developers/library/2018-vulkan-devday/06-subgroups.pdf[slides] and link:https://www.youtube.com/watch?v=8MyqQLu_tW0[video]).
+* The link:https://github.com/KhronosGroup/GLSL/blob/master/extensions/khr/GL_KHR_shader_subgroup.txt[GL_KHR_shader_subgroup] GLSL extension spec
+
+[[subgroups-checking-for-support]]
 == Checking for support
-
-With Vulkan 1.1, all the information for subgroups is found in `VkPhysicalDeviceSubgroupProperties`
 
 [source,cpp]
 ----
-VkPhysicalDeviceSubgroupProperties subgroupProperties;
+// queried with vkGetPhysicalDeviceProperties2
+// VkPhysicalDeviceVulkan11Properties has the same information
+VkPhysicalDeviceSubgroupProperties props;
 
-VkPhysicalDeviceProperties2KHR deviceProperties2;
-deviceProperties2.sType      = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-deviceProperties2.pNext      = &subgroupProperties;
-vkGetPhysicalDeviceProperties2(physicalDevice, &deviceProperties2);
-
-// Example of checking if supported in fragment shader
-if ((subgroupProperties.supportedStages & VK_SHADER_STAGE_FRAGMENT_BIT) != 0) {
+if ((props.supportedStages & VK_SHADER_STAGE_FRAGMENT_BIT) != 0) {
     // fragment shaders supported
 }
 
-// Example of checking if ballot is supported
-if ((subgroupProperties.supportedOperations & VK_SUBGROUP_FEATURE_BALLOT_BIT) != 0) {
+if ((props.supportedOperations & VK_SUBGROUP_FEATURE_BALLOT_BIT) != 0) {
     // ballot subgroup operations supported
 }
 ----
 
-=== Guaranteed support
+The spec only guarantees `VK_SHADER_STAGE_COMPUTE_BIT` (if a queue supports compute) and `VK_SUBGROUP_FEATURE_BASIC_BIT`.
 
-For supported stages, the Vulkan Spec guarantees the following support:
+The link:https://docs.vulkan.org/spec/latest/appendices/roadmap.html#roadmap-2022[Roadmap 2022] profile raises this to include the fragment stage and all operations (except clustered and rotate).
+
+In practice:
+
+* **Compute** (and task/mesh) is where subgroups are most useful.
+* **Fragment** invocations are already grouped by quads. Helper invocations may be inactive for subgroup operations other than quad operations.
+** Note - if the shader uses the `MaximallyReconvergesKHR` execution mode from link:https://docs.vulkan.org/spec/latest/appendices/extensions.html#VK_KHR_shader_maximal_reconvergence[VK_KHR_shader_maximal_reconvergence], it will keep them active.
+* **Vertex/Tessellation/Geometry** are the most likely to be missing, especially on mobile, where the tile-based hardware might run vertex work in a separate binning pass.
+* **Ray tracing** stages can use subgroup operations, but they are tricky. Any link:https://docs.vulkan.org/spec/latest/chapters/raytracing.html#ray-tracing-repack[invocation repack instruction] (ex. `OpTraceRayKHR`, `OpExecuteCallableKHR`, or a reorder) can resume the invocation in a different subgroup, so subgroup values from before the call cannot be relied on after it.
+
+[[subgroups-size]]
+== Subgroup Size
+
+While some APIs will always express a single size (ex. CUDA has `32` threads in a warp), the real subgroup size is *not the same* between GPUs because it comes from how wide the hardware SIMD units are.
+
+More importantly, it is also not always a fixed size on a single GPU! Many GPUs can run more than one subgroup size and some compilers pick the size per shader, based on things like register pressure. A shader that assumes a static size from the GPU it was written on can break on another one.
 
 [NOTE]
 ====
-**supportedStages** will have the **VK_SHADER_STAGE_COMPUTE_BIT** bit set if any of the physical device's queues support **VK_QUEUE_COMPUTE_BIT**.
+To help showcase real examples, link:https://gpuopen.com/learn/occupancy-explained/[AMD's RDNA] supports subgroup sizes of both 32 and 64. Lavapipe (a CPU implementation) uses a size of 8 on CPUs with AVX2, because one 256-bit AVX2 register holds 8 32-bit values.
 ====
 
-For supported operations, the Vulkan Spec guarantees the following support:
+There are different modes that control what `SubgroupSize` a shader runs with and whether its subgroups are full:
+
+* No mode turned on (legacy behavior)
+ ** The `SubgroupSize` is just the size found in `VkPhysicalDeviceSubgroupProperties::subgroupSize`
+ ** This is the old Vulkan 1.1 behavior and does not match how many GPUs really run. On some older devices this value is not the size the shader actually runs with, for example it may not equal the bit count of `subgroupBallot(true)`. Avoid it by using Vulkan 1.3 or the subgroup size control flags below.
+* link:https://docs.vulkan.org/spec/latest/chapters/shaders.html#shaders-varying-subgroup-size[Varying Subgroup Size]
+ ** `SubgroupSize` is **chosen by the driver** and can be any power of two between `minSubgroupSize` and `maxSubgroupSize`.
+ ** In compute/task/mesh shaders every subgroup in a dispatch has the same size.
+ ** In other stages, it can differ between subgroups even within one draw.
+* link:https://docs.vulkan.org/spec/latest/chapters/shaders.html#shaders-full-subgroups[Full Subgroups]
+ ** Compute/task/mesh only.
+ ** If the workgroup's `X` dimension is a multiple of `SubgroupSize`, every subgroup is launched with all of its invocations active.
+ ** Without it, any subgroup can be launched with some invocations inactive, even when `X` is a multiple.
+ ** When requested with the pipeline/shaderObject flag, `X` **must** be a multiple of the size.
+* link:https://docs.vulkan.org/spec/latest/chapters/shaders.html#shaders-required-subgroup-size[Required Subgroup Size]
+ ** `SubgroupSize` is **chosen by the application** and fixed to a single value between `minSubgroupSize` and `maxSubgroupSize`.
+ ** Only stages in `requiredSubgroupSizeStages` can use it.
+
+Example to help illustrate the point:
+
+image::{images}subgroups_size.svg[subgroups_size.svg]
+
+[[subgroups-size-control]]
+=== Turning it on
+
+[[VK_EXT_subgroup_size_control]]All three modes come from `VK_EXT_subgroup_size_control`, which was promoted to core in Vulkan 1.3. If a device does not support it, it most likely only has one subgroup size.
+
+The extension added 2 feature bits that are both required to be supported in Vulkan 1.3:
+
+* `subgroupSizeControl` - allows *varying size* and *required size*.
+* `computeFullSubgroups` - allows *full subgroups* (for task and mesh as well).
+
+This part gets a bit tricky, because how each mode is turned on depends on how the shader is created:
+
+* **Vulkan 1.1** (no extension)
+** *Varying size*: never
+** *Full subgroups*: never
+** *Required size*: not available
+* **`VkPipeline`** (SPIR-V 1.5 or older)
+** *Varying size*: `VK_PIPELINE_SHADER_STAGE_CREATE_ALLOW_VARYING_SUBGROUP_SIZE_BIT`
+** *Full subgroups*: `VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT`
+** *Required size*: `VkPipelineShaderStageRequiredSubgroupSizeCreateInfo` in `VkPipelineShaderStageCreateInfo::pNext`
+* **`VK_EXT_shader_object`** (SPIR-V 1.5 or older)
+** *Varying size*: `VK_SHADER_CREATE_ALLOW_VARYING_SUBGROUP_SIZE_BIT_EXT`
+** *Full subgroups*: `VK_SHADER_CREATE_REQUIRE_FULL_SUBGROUPS_BIT_EXT`
+** *Required size*: `VkShaderRequiredSubgroupSizeCreateInfoEXT` (alias of the pipeline struct) in `VkShaderCreateInfoEXT::pNext`
+* **Vulkan 1.3** (SPIR-V 1.6, either pipeline/shaderObject)
+** *Varying size*: always on
+*** `subgroupSizeControl` not needed
+** *Full subgroups*: always on (when `X` is a multiple of `SubgroupSize`)
+*** `computeFullSubgroups` not needed
+** *Required size*: same struct for pipeline/shaderObject
+*** `subgroupSizeControl` still needed
+
+The modes can be combined:
+
+* **Varying + Full** - any size from min to max. When using the flags, `X` must be a multiple of `maxSubgroupSize`.
+* **Required + Full** - a known size, `X` must be a multiple of it.
+* **Required + Varying** - not allowed, the `ALLOW_VARYING_SUBGROUP_SIZE` flag cannot be set together with a required size.
+
+With Vulkan 1.3, *varying* and *full* are always on, so adding a *required* size is how to get "Required + Full". This is not "Required + Varying" because no flag is set and the required size overrides the varying size.
+
+[[subgroups-size-non-full]]
+=== Non-full subgroups
+
+Take a workgroup of `124` invocations (`local_size_x = 124`) on a device where `subgroupSize` is `32`. Since `124` is not a multiple of `32`, at least one subgroup cannot be full.
+
+image::{images}subgroups_non_full.svg[subgroups_non_full.svg]
+
+Only the `X` dimension counts, not the total number of invocations. `(32, 4, 1)` and `(16, 8, 1)` both have `128` invocations, but only `(32, 4, 1)` can get full subgroups of `32`, because `16` is not a multiple of `32`.
+
+[[subgroups-padding-the-workgroup]]
+==== Padding the workgroup
+
+The simple fix is to pad `X` up to a multiple of the subgroup size and turn on full subgroups. The extra invocations stay active but skip the real work:
+
+[source,glsl]
+----
+layout(local_size_x = 128) in; // only 124 are needed
+
+void main() {
+    uint i = gl_SubgroupInvocationID + gl_SubgroupID * gl_SubgroupSize;
+    uint value = (i < 124) ? data[i] : 0; // padding invocations use 0
+    uint neighbor = subgroupShuffleXor(value, 4); // invocations 120-123 read from padding invocations 124-127
+}
+----
+
+Reading from an inactive invocation (ex. `subgroupShuffleXor`) gives an undefined value. In the example above, invocations `120` to `123` read from `124` to `127`, so the padding invocations must still be active at the shuffle and use `0`.
+
+The main point of using full subgroups is to avoid this problem and to have a simple mapping from `SubgroupLocalInvocationId + SubgroupId * SubgroupSize` to a linear index that covers `[0, workgroup size)`.
+
+[[subgroups-local-index]]
+== Subgroup index vs local invocation index
+
+It is easy to assume the workgroup is cut into subgroups in order, so invocations `0` to `31` are subgroup `0`, `32` to `63` are subgroup `1`, and so on.
+
+A common misconception is that `LocalInvocationIndex == SubgroupLocalInvocationId + SubgroupId * SubgroupSize`. While this is practically true in 99.9% of cases, it is not guaranteed by the spec.
+
+When a shader has a subgroup path and a non-subgroup path, pick the index once:
+
+[source,glsl]
+----
+#ifdef USE_SUBGROUPS
+uint local_index = gl_SubgroupInvocationID + gl_SubgroupID * gl_SubgroupSize; // needs full subgroups
+#else
+uint local_index = gl_LocalInvocationIndex;
+#endif
+----
 
 [NOTE]
 ====
-**supportedOperations** will have the **VK_SUBGROUP_FEATURE_BASIC_BIT** bit set if any of the physical device's queues support **VK_QUEUE_GRAPHICS_BIT** or **VK_QUEUE_COMPUTE_BIT**.
+HLSL does not expose `SubgroupId` until Shader Model 6.10. Before that, it can be reached through SPIR-V intrinsics (`vk::ext_builtin_input`).
 ====
+
+One case where the two are different is link:https://docs.vulkan.org/spec/latest/appendices/extensions.html#VK_KHR_compute_shader_derivatives[VK_KHR_compute_shader_derivatives]. With the `DerivativeGroupQuadsKHR` execution mode, each `2x2` block of `LocalInvocationId` must have 4 consecutive `SubgroupLocalInvocationId` values. This means in a `(8, 8, 1)` workgroup, `SubgroupLocalInvocationId` `0` to `3` could be `(0,0)`, `(1,0)`, `(0,1)` and `(1,1)`, which are `LocalInvocationIndex` `0`, `1`, `8` and `9`.
+
+[[subgroups-misc]]
+== Other subgroup extensions
 
 [[VK_KHR_shader_subgroup_extended_types]]
-== VK_KHR_shader_subgroup_extended_types
+=== VK_KHR_shader_subgroup_extended_types
 
 [NOTE]
 ====
@@ -90,9 +266,9 @@ link:https://github.com/KhronosGroup/GLSL/blob/master/extensions/ext/GLSL_EXT_sh
 
 This extension allows subgroup operations to use 8-bit integer, 16-bit integer, 64-bit integer, 16-bit floating-point, and vectors of these types in group operations with subgroup scope if the implementation supports the types already.
 
-For example, if an implementation supports 8-bit integers an application can now use the GLSL `genI8Type subgroupAdd(genI8Type value);` call which will get mapped to `OpGroupNonUniformIAdd` in SPIR-V.
+For example, if an implementation supports 8-bit integers, an application can now use the GLSL `genI8Type subgroupAdd(genI8Type value);` call which will get mapped to `OpGroupNonUniformIAdd` in SPIR-V.
 
 [[VK_EXT_shader_subgroup_ballot-and-VK_EXT_shader_subgroup_vote]]
-== VK_EXT_shader_subgroup_ballot and VK_EXT_shader_subgroup_vote
+=== VK_EXT_shader_subgroup_ballot and VK_EXT_shader_subgroup_vote
 
-`VK_EXT_shader_subgroup_ballot` and `VK_EXT_shader_subgroup_vote` were the original efforts to expose subgroups in Vulkan. If an application is using Vulkan 1.1 or greater, there is no need to use these extensions and should instead use the core API to query for subgroup support.
+`VK_EXT_shader_subgroup_ballot` and `VK_EXT_shader_subgroup_vote` were the original efforts to expose subgroups in Vulkan. If an application is using Vulkan 1.1 or greater, there is no need to use these extensions. Use the core API to query for subgroup support instead.
