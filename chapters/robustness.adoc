@@ -29,7 +29,7 @@ Turning on robustness may incur a runtime performance cost. Application writers 
 
 == What Vulkan provides in core
 
-All Vulkan implementations are required to support the `robustBufferAccess` feature. The link:https://docs.vulkan.org/spec/latest/chapters/features.html#features-robustBufferAccess[spec describes what is considered out-of-bounds] and also how it should be handled. Implementations are given some amount of flexibility for `robustBufferAccess`. An example would be accessing a `vec4(x,y,z,w)` where the `w` value is out-of-bounds as the spec allows the implementation to decide if the `x`, `y`, and `z` are also considered out-of-bounds or not.
+All Vulkan implementations are required to support the `robustBufferAccess` feature. The link:https://docs.vulkan.org/spec/latest/chapters/shaders.html#shaders-robust-buffer-access[spec describes what is considered out-of-bounds] and also how it should be handled. Implementations are given some amount of flexibility for `robustBufferAccess`. An example would be accessing a `vec4(x,y,z,w)` where the `w` value is out-of-bounds as the spec allows the implementation to decide if the `x`, `y`, and `z` are also considered out-of-bounds or not.
 
 The `robustBufferAccess` feature has some limitations as it only covers buffers and not images. It also allows out-of-bounds writes and atomics to modify the data of the buffer being accessed. For applications looking for a stronger form of robustness, there is link:https://registry.khronos.org/vulkan/specs/latest/man/html/VK_KHR_robustness2.html[VK_KHR_robustness2].
 
@@ -62,9 +62,11 @@ void main() {
 
 === robustImageAccess
 
-The link:https://docs.vulkan.org/spec/latest/chapters/features.html#features-robustImageAccess[robustImageAccess] feature in link:https://registry.khronos.org/vulkan/specs/latest/man/html/VK_EXT_image_robustness.html[VK_EXT_image_robustness] enables out-of-bounds checking against the dimensions of the image view being accessed. If there is an out-of-bounds access to any image it will return `(0, 0, 0, 0)` or `(0, 0, 0, 1)`.
+`VK_EXT_image_robustness` was promoted to Vulkan 1.3, where the feature is part of `VkPhysicalDeviceImageRobustnessFeatures`.
 
-The `robustImageAccess` feature provides no guarantees about the values returned for access to an invalid LOD, it is still undefined behavior.
+The link:https://docs.vulkan.org/spec/latest/chapters/shaders.html#shaders-robust-image-access[robustImageAccess] feature in link:https://registry.khronos.org/vulkan/specs/latest/man/html/VK_EXT_image_robustness.html[VK_EXT_image_robustness] enables out-of-bounds checking against the dimensions of the image view being accessed. If there is an out-of-bounds access to any image it will return `(0, 0, 0, 0)` or `(0, 0, 0, 1)`.
+
+The `robustImageAccess` feature provides no guarantees about the values returned for access to an invalid LOD, the fetched values are poison.
 
 == VK_KHR_robustness2
 
@@ -78,15 +80,15 @@ Some applications, such as those being ported from other APIs such as D3D12, req
 
 === robustBufferAccess2
 
-The link:https://docs.vulkan.org/spec/latest/chapters/features.html#features-robustBufferAccess2[robustBufferAccess2] feature can be seen as a superset of `robustBufferAccess`.
+The link:https://docs.vulkan.org/spec/latest/chapters/shaders.html#shaders-robust-buffer-access2[robustBufferAccess2] feature can be seen as a superset of `robustBufferAccess`, and `robustBufferAccess` must also be enabled when `robustBufferAccess2` is.
 
-With the feature enabled, it prevents all out-of-bounds writes and atomics from modifying any memory backing buffers. The `robustBufferAccess2` feature also enforces the values that must be returned for the various types of buffers when accessed out-of-bounds as link:https://docs.vulkan.org/spec/latest/chapters/features.html#features-robustBufferAccess[described in the spec].
+With the feature enabled, it prevents all out-of-bounds writes and atomics from modifying any memory backing buffers. The `robustBufferAccess2` feature also enforces the values that must be returned for the various types of buffers when accessed out-of-bounds as link:https://docs.vulkan.org/spec/latest/chapters/shaders.html#shaders-robust-buffer-access2[described in the spec].
 
 It is important to query the `robustUniformBufferAccessSizeAlignment` and `robustStorageBufferAccessSizeAlignment` from link:https://registry.khronos.org/vulkan/specs/latest/man/html/VkPhysicalDeviceRobustness2PropertiesKHR.html[VkPhysicalDeviceRobustness2PropertiesKHR] as the alignment of where buffers are bound-checked is different between implementations.
 
 === robustImageAccess2
 
-The link:https://docs.vulkan.org/spec/latest/chapters/features.html#features-robustImageAccess2[robustImageAccess2] feature can be seen as a superset of `robustImageAccess`. It builds on the out-of-bounds checking against the dimensions of the image view being accessed, adding stricter requirements on which values may be returned.
+The link:https://docs.vulkan.org/spec/latest/chapters/shaders.html#shaders-robust-image-access2[robustImageAccess2] feature can be seen as a superset of `robustImageAccess`. It builds on the out-of-bounds checking against the dimensions of the image view being accessed, adding stricter requirements on which values may be returned.
 
 With `robustImageAccess2` an out-of-bounds access to an R, RG, or RGB format will return `(0, 0, 0, 1)`. For an RGBA format, such as `VK_FORMAT_R8G8B8A8_UNORM`, it will return `(0, 0, 0, 0)`.
 
@@ -105,6 +107,10 @@ Because robustness can come at a performance cost for some implementations, the 
 At `VkPipeline` creation time one or more `VkPipelineRobustnessCreateInfoEXT` structures can be passed to specify the desired robustness behavior of accesses to buffer, image, and vertex input resources, either for the pipeline as a whole or on a per-pipeline-stage basis.
 
 This extension also provides `VkPhysicalDevicePipelineRobustnessPropertiesEXT` which queries the implementation for what behavior it provides as default when no robustness features are enabled.
+
+== VK_EXT_vertex_attribute_robustness
+
+Without the `vertexAttributeRobustness` feature (or `maintenance9`), every `Location` read by the vertex shader must have a matching vertex attribute description. With the feature enabled, reading a location that has no description is allowed and returns `(0,0,0,0)` or `(0,0,0,1)`. This is separate from the buffer bounds checking of `robustBufferAccess`.
 
 == VK_EXT_descriptor_indexing
 
