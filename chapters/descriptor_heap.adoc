@@ -140,11 +140,12 @@ image::{images}descriptor_heap_binding.svg[descriptor_heap_binding.svg]
 
 This also shows how the application has control of where the driver's reserved range ends up.
 
-=== Rebinding a new heap
+[[descriptor-heap-rebinding]]
+=== Rebinding a heap
 
-When you call `vkCmdBindResourceHeapEXT()` multiple times in a command buffer, the driver has to swap heaps, which is costly and should be avoided.
+There may be a high synchronization cost for binding a new heap on some implementations, or switching between heaps and descriptor sets - applications should generally stick to the same heap throughout the lifetime of the application, only swapping to a new heap if absolutely necessary.
 
-The goal of `VK_EXT_descriptor_heap` is that now the application knows where the heap is bound, it can copy the memory to the correct offset in the heap.
+When using descriptor heaps, applications are required to bind the heaps to each command buffer that uses them. Binding a heap where any value in `VkBindHeapInfoEXT` (`heapRange`, `reservedRangeOffset`, or `reservedRangeSize`) is different from the previous bound heap, is considered a "new heap" and may incur the high synchronization cost. Binding a heap using identical parameters to the currently bound heap is expected to be near-zero cost.
 
 == Mapping the Heap to existing shaders
 
